@@ -34,14 +34,14 @@ main>section:not([hidden]){animation:rise .5s ease both}
 @keyframes rise{from{opacity:.2;transform:translateY(14px)}}
 h1 span{display:inline-block;animation:hover 3s ease-in-out infinite}
 @keyframes hover{50%{transform:translate(4px,-4px) rotate(-6deg)}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+html.still *,html.still *::before,html.still *::after{animation:none!important;transition:none!important}
 </style>
 </head>
 <body>
 <canvas id="stars" aria-hidden="true"></canvas>
 <main>
 <header>
-  <h1><span>✈</span> ไฟลต์โฟกัส</h1>
+  <h1>ไฟลต์โฟกัส</h1>
   <nav class="row">
     <button id="tabBook" aria-pressed="true">จองเที่ยวบิน</button>
     <button id="tabLog" aria-pressed="false">สมุดบันทึก</button>
@@ -85,19 +85,36 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
   </div>
   <div class="pass" aria-live="polite">
     <div>
-      <div class="codes"><span id="pFrom"></span><i>✈</i><span id="pTo"></span></div>
+      <div class="codes"><span id="pFrom"></span><i aria-hidden="true">→</i><span id="pTo"></span></div>
       <div class="cities"><span id="pFromC"></span><span id="pToC"></span></div>
       <div class="facts">
         <div><small>เวลาบิน</small><b id="pDur"></b></div>
         <div><small>ระยะทาง</small><b id="pKm"></b></div>
         <div><small>ถึงเวลา</small><b id="pEta"></b></div>
         <div><small>เที่ยวบิน</small><b id="pNo"></b></div>
-        <div><small>ที่นั่ง</small><b>1A</b></div>
+        <div><small>ที่นั่ง</small><b id="pSeat">—</b></div>
         <div><small>หมวด</small><b id="pTag"></b></div>
       </div>
     </div>
-    <div class="stub"><button class="go" id="takeoff">ฉีกตั๋วและออกเดินทาง</button></div>
+    <div class="stub"><button class="go" id="takeoff">เช็กอินและเลือกที่นั่ง</button></div>
   </div>
+</section>
+
+<style>
+.cabin{max-width:360px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:140px 140px 24px 24px;padding:56px 14px 18px}
+.seatrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 24px repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px;text-align:center;align-items:center;color:var(--mute);font-size:13px}
+.seatrow button{padding:0;min-width:0;height:40px;min-height:0;border-radius:10px 10px 6px 6px;background:#31508f;font-size:13px}
+.seatrow button:disabled{background:#0b1630;color:#55699c;cursor:not-allowed}
+.seatrow button[aria-pressed=true]{background:var(--sun);border-color:var(--sun);color:#1a1400;animation:pop2 .35s}
+.seatbar{position:sticky;bottom:0;background:var(--bg);padding:10px 0 max(10px,env(safe-area-inset-bottom))}
+@keyframes pop2{50%{transform:scale(1.18)}}
+</style>
+<section id="seat" hidden>
+  <h2 style="text-align:center;margin-top:0">เลือกที่นั่ง</h2>
+  <p class="mute" style="text-align:center">ด้านบนคือหัวเครื่อง · A และ F ติดหน้าต่าง</p>
+  <div class="cabin" id="cabin"></div>
+  <p class="row center" id="seatText" aria-live="polite"></p>
+  <div class="row center seatbar"><button id="seatBack">กลับ</button><button class="go" id="seatGo">ฉีกตั๋วและออกเดินทาง</button></div>
 </section>
 
 <style>
@@ -130,6 +147,7 @@ input[type=range]{padding:0;width:140px;accent-color:var(--sun);background:none;
   </div>
   <div class="row center"><label for="vol" style="margin:0">ความดัง</label><input type="range" id="vol" min="0" max="100" value="50"></div>
   <div class="row center">
+    <button id="motion" aria-pressed="true">ภาพเคลื่อนไหว</button>
     <button id="full">เต็มจอ</button>
     <button id="abort">ยกเลิกเที่ยวบิน</button>
   </div>
@@ -283,6 +301,7 @@ function renderBook(){
   $('dests').replaceChildren(...list.map(([c,m])=>{const b=el('button',null,'dest');b.setAttribute('aria-pressed',c===to);b.append(el('b',c),el('span',A[c].n),el('span',hm(m)));b.onclick=()=>{to=c;renderBook()};return b}));
   $('dests').scrollTop=top;
   if(!list.length)$('dests').append(el('p','ไม่มีปลายทางในช่วงเวลานี้ ลองเลือกช่วงอื่นหรือเปลี่ยนต้นทาง','mute'));
+  seat=null;$('pSeat').textContent='—';
   renderPass();
 }
 const flightNo=()=>'FF'+String(flights.length+1).padStart(3,'0');
@@ -300,30 +319,52 @@ $('from').onchange=e=>{from=e.target.value;to=null;renderBook()};
 
 /* ---- flight ---- */
 function view(name){
-  for(const s of ['book','fly','done','log'])$(s).hidden=s!==name;
+  for(const s of ['book','seat','fly','done','log'])$(s).hidden=s!==name;
   $('tabBook').setAttribute('aria-pressed',name!=='log');$('tabLog').setAttribute('aria-pressed',name==='log');
 }
-$('takeoff').onclick=()=>{
-  const pass=document.querySelector('.pass');if(pass.classList.contains('tear'))return;
+let seat=null;
+const kind=c=>'AF'.includes(c)?'ริมหน้าต่าง':'CD'.includes(c)?'ริมทางเดิน':'ตรงกลาง';
+function renderSeats(){
+  const taken=(r,c)=>rnd([...(from+to+flightNo())].reduce((n,ch)=>n+ch.charCodeAt(0),r*31+c.charCodeAt(0)*7))<.3;
+  const head=el('div',null,'seatrow');head.append(...['A','B','C','','D','E','F'].map(x=>el('span',x)));
+  $('cabin').replaceChildren(head,...[...Array(12)].map((_,i)=>{const r=i+1,row=el('div',null,'seatrow');
+    for(const c of ['A','B','C','','D','E','F']){
+      if(!c){row.append(el('span',r));continue}
+      const id=r+c,b=el('button',c);b.type='button';b.disabled=id!==seat&&taken(r,c);
+      b.setAttribute('aria-label','ที่นั่ง '+id+(b.disabled?' ไม่ว่าง':''));b.setAttribute('aria-pressed',id===seat);
+      b.onclick=()=>{seat=id;const y=scrollY;renderSeats();scrollTo(0,y)};row.append(b)}
+    return row}));
+  $('seatText').textContent=seat?'ที่นั่ง '+seat+' · '+kind(seat.slice(-1)):'แตะที่นั่งว่างเพื่อเลือก';
+  $('seatGo').disabled=!seat;
+}
+$('takeoff').onclick=()=>{if(!to)return;seat=null;renderSeats();view('seat');scrollTo(0,0)};
+$('seatBack').onclick=()=>{view('book');renderBook()};
+$('seatGo').onclick=()=>{
+  if(!seat)return;
+  view('book');$('pSeat').textContent=seat;
+  const pass=document.querySelector('.pass');pass.scrollIntoView({block:'center'});
+  if(pass.classList.contains('tear'))return;
   pass.classList.add('tear');chime();
-  setTimeout(()=>{pass.classList.remove('tear');board()},still?0:750);
+  const pref=read('ff.sound')??'cabin';if(pref!=='off')play(pref);
+  setTimeout(()=>{pass.classList.remove('tear');board()},still?0:900);
 };
 function board(){
   if(!to)return;
   const min=realMin(from,to);
-  active={id:'f'+Date.now(),no:flightNo(),from,to,min,km:Math.round(km(from,to)),tag,task:$('task').value.trim(),start:Date.now()};
+  active={seat,id:'f'+Date.now(),no:flightNo(),from,to,min,km:Math.round(km(from,to)),tag,task:$('task').value.trim(),start:Date.now()};
   write('ff.active',active);startView();scrollTo({top:0,behavior:'smooth'});
 }
 function startView(){
   view('fly');
   $('fFrom').textContent=active.from;$('fTo').textContent=active.to;
   $('fInfo').textContent=active.no+' · ถึง '+time(active.start+active.min*60000);
-  $('fTask').textContent=(active.task||'โฟกัสอย่างเดียว')+' · '+active.tag;
+  $('fTask').textContent=(active.task||'โฟกัสอย่างเดียว')+' · '+active.tag+(active.seat?' · ที่นั่ง '+active.seat:'');
   armed=false;$('abort').textContent='ยกเลิกเที่ยวบิน';
   tick();
 }
 function tick(){
   if(!active)return;
+  engine();
   const total=active.min*60000,gone=Date.now()-active.start,t=Math.min(1,gone/total);
   if(t>=1)return arrive();
   const s=Math.ceil((total-gone)/1000),p=n=>String(n).padStart(2,'0');
@@ -352,9 +393,11 @@ $('full').onclick=()=>{(document.fullscreenElement?document.exitFullscreen():doc
 /* ---- maps ---- */
 function setup(cv){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;cv.width=r.width*d;cv.height=r.height*d;const c=cv.getContext('2d');c.scale(d,d);return[c,r.width,r.height]}
 function paint(c,path,geo,fill,stroke,w=1){c.beginPath();path(geo);if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=w;c.stroke()}}
-const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let still=false;
+function setStill(v){still=v;write('ff.still',v);document.documentElement.classList.toggle('still',v);$('motion').setAttribute('aria-pressed',!v)}
 let mode=read('ff.view')==='map'?'map':'scene',base=null,baseKey='';
 function setMode(m){mode=m;write('ff.view',m);$('vScene').setAttribute('aria-pressed',m==='scene');$('vMap').setAttribute('aria-pressed',m==='map')}
+$('motion').onclick=()=>setStill(!still);setStill(read('ff.still')===true);
 $('vScene').onclick=()=>setMode('scene');$('vMap').onclick=()=>setMode('map');setMode(mode);
 function fit(cv){const d=Math.min(2,devicePixelRatio||1),w=cv.clientWidth,h=cv.clientHeight;if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=w*d;cv.height=h*d}const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);return[c,w,h,d]}
 function jet(c,pts){c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath()}
@@ -410,8 +453,17 @@ function drawScene(t,now){
   if(S.night){const k=(clock/7)%1;if(k<.12){const x=w*(.9-k*4),y=h*(.05+k*2);c.strokeStyle='#ffffffaa';c.beginPath();c.moveTo(x,y);c.lineTo(x+45,y-22);c.stroke()}}
   const layer=(n,speed,y0,y1,r,al,seed,sink)=>{for(let i=0;i<n;i++){const span=w+r*6,x=span-((rnd(seed+i)*span+clock*speed)%span)-r*3;puff(c,x,h*mix(y0,y1,rnd(seed+i+50))+sink,r*(.6+rnd(seed+i+9)*.7),S.cl,al)}};
   const move=.25+.75*Math.max(alt,.15);
-  layer(7,14*move,.15,.6,18,.35,1,0);
-  layer(6,48*move,.62,.85,34,.55,20,(1-alt)*-h*.2);
+  layer(7,38*move,.15,.6,18,.35,1,0);
+  layer(6,130*move,.62,.85,34,.55,20,(1-alt)*-h*.2);
+  if(alt>.5){
+    c.globalAlpha=(alt-.5)*2;
+    for(const[base,speed,amp,col]of[[.9,28,14,S.night?'#1b2a5c':'#7fa9d6'],[.95,70,11,S.hill]]){
+      c.fillStyle=col;c.beginPath();c.moveTo(0,h);
+      for(let x=0;x<=w+8;x+=8){const u=x+clock*speed;c.lineTo(x,h*base-Math.sin(u/70)*amp-Math.sin(u/29)*amp*.4)}
+      c.lineTo(w,h);c.fill()}
+    if(S.night)for(let i=0;i<45;i++){const x=w-((rnd(i+600)*w+clock*70)%w);c.fillStyle=i%3?'#ffd98a':'#bfe4ff';c.fillRect(x,h*.96+rnd(i+700)*h*.035,2,2)}
+    c.globalAlpha=1;
+  }
   const gy=h*.82+alt*h*.5;
   if(gy<h+60){
     c.fillStyle=S.hill;c.beginPath();c.moveTo(0,h);
@@ -422,11 +474,12 @@ function drawScene(t,now){
     c.fillStyle='#fff';for(let x=-(roll%90);x<w;x+=90)c.fillRect(x,gy+16,44,4);
     for(let x=-(roll%60);x<w;x+=60){c.fillStyle=x%120>0?'#ffc857':'#8fe0ff';c.fillRect(x,gy+2,4,4)}
   }
-  const s=Math.min(2.4,w/260),shake=still?0:Math.sin(clock*1.7)*5*alt+Math.sin(clock*7.3)*.8;
+  const s=Math.min(2.4,w/260),shake=still?0:(Math.sin(clock*1.7)*9+Math.sin(clock*.6)*7)*alt+Math.sin(clock*7.3)*.8;
   const px=w*.46+Math.sin(clock*.35)*w*.03*alt,py=mix(h*.82-21*s,h*.46,alt)+shake;
-  const pitch=climbing?-.2*Math.sin(up*Math.PI):landing?.11*Math.sin((1-alt)*Math.PI):Math.sin(clock*.9)*.012;
+  const pitch=climbing?-.2*Math.sin(up*Math.PI):landing?.11*Math.sin((1-alt)*Math.PI):Math.sin(clock*.9)*.035;
   c.save();c.translate(px,py);c.rotate(pitch);c.scale(s,s);
   if(alt>.6)for(const y of[11,15]){const tr=c.createLinearGradient(-190,0,-20,0);tr.addColorStop(0,'#ffffff00');tr.addColorStop(1,'#ffffffaa');c.strokeStyle=tr;c.lineWidth=2.5;c.beginPath();c.moveTo(-190,y+Math.sin(clock*3+y)*2);c.lineTo(-18,y);c.stroke()}
+  if(alt>.6)for(const y of[11,15])for(let i=0;i<12;i++){const k=(clock*1.6+i/12+(y>12?.04:0))%1;c.fillStyle=`rgba(255,255,255,${(1-k)*.5})`;c.beginPath();c.arc(-22-k*190,y+Math.sin(i*9+clock*5)*k*4,1.5+k*6,0,7);c.fill()}
   if(alt<.55){c.strokeStyle='#8b93a8';c.lineWidth=2;for(const x of[-10,38]){c.beginPath();c.moveTo(x,8);c.lineTo(x,17);c.stroke();c.fillStyle='#111';c.beginPath();c.arc(x,18,3.5,0,7);c.fill()}}
   c.fillStyle='#b9c3da';jet(c,[[8,-6],[-22,-22],[-30,-22],[-14,-4]]);c.fill();
   c.fillStyle='#ffc857';jet(c,[[-46,-6],[-66,-35],[-55,-35],[-30,-8]]);c.fill();
@@ -438,11 +491,12 @@ function drawScene(t,now){
   c.fillStyle='#d5dcec';jet(c,[[14,4],[-18,30],[-30,30],[-8,4]]);c.fill();
   c.fillStyle='#8f9bbb';c.beginPath();c.ellipse(-1,17,11,5.5,0,0,7);c.fill();
   c.fillStyle='#24386e';c.beginPath();c.ellipse(10,17,2,5,0,0,7);c.fill();
+  c.strokeStyle='#dfe6f7';c.lineWidth=.8;for(let i=0;i<3;i++){const q=clock*17+i*2.09;c.beginPath();c.moveTo(10,17);c.lineTo(10+Math.cos(q)*1.8,17+Math.sin(q)*4.6);c.stroke()}
   const lamp=(x,y,col,on)=>{if(!on)return;c.save();c.shadowBlur=14;c.fillStyle=c.shadowColor=col;c.beginPath();c.arc(x,y,2.4,0,7);c.fill();c.restore()};
   lamp(-62,-36,'#fff',clock%1.4<.12);lamp(-29,30,'#ff5a5a',(clock+.6)%1.4<.5);lamp(0,11,'#ff5a5a',clock%2<.15);
   c.restore();
-  layer(3,190*move*alt,.05,.98,55,.16*alt,70,0);
-  if(!still&&alt>.8){c.strokeStyle='#ffffff30';c.lineWidth=1;for(let i=0;i<14;i++){const x=w-((rnd(i+200)*w+clock*650)%(w+80)),y=rnd(i+300)*h;c.beginPath();c.moveTo(x,y);c.lineTo(x+30+rnd(i)*30,y);c.stroke()}}
+  layer(3,520*move*alt,.05,.98,55,.16*alt,70,0);
+  if(!still&&alt>.8){c.strokeStyle='#ffffff55';c.lineWidth=1.5;for(let i=0;i<24;i++){const x=w-((rnd(i+200)*w+clock*900)%(w+80)),y=rnd(i+300)*h;c.beginPath();c.moveTo(x,y);c.lineTo(x+40+rnd(i)*60,y);c.stroke()}}
 }
 
 let hudAt=0;
@@ -485,14 +539,14 @@ function renderLog(){
   const sorted=[...flights].sort((a,b)=>b.end-a.end);
   $('entries').replaceChildren(...sorted.map(f=>{
     const row=el('div',null,'entry'),info=el('div'),del=el('button','ลบ');
-    info.append(el('b',`${f.from} → ${f.to} · ${hm(f.min)}`),el('div',`${new Date(f.end).toLocaleDateString('th-TH',{day:'numeric',month:'short'})} ${time(f.end)} · ${f.tag}${f.task?' · '+f.task:''}`,'mute'));
+    info.append(el('b',`${f.from} → ${f.to} · ${hm(f.min)}`),el('div',`${new Date(f.end).toLocaleDateString('th-TH',{day:'numeric',month:'short'})} ${time(f.end)} · ${f.tag}${f.seat?' · '+f.seat:''}${f.task?' · '+f.task:''}`,'mute'));
     del.onclick=()=>{if(del.textContent==='ลบ'){del.textContent='ยืนยันลบ';setTimeout(()=>del.textContent='ลบ',3000);return}remove(f.id)};
     row.append(info,del);return row}));
   if(!flights.length)$('entries').append(el('p','ยังไม่มีเที่ยวบิน จองไฟลต์แรกแล้วบันทึกจะขึ้นที่นี่','mute'));
   drawRoutes();
 }
 $('tabLog').onclick=()=>{view('log');renderLog()};
-$('tabBook').onclick=$('again').onclick=()=>{if(active)return startView();view('book');renderBook()};
+$('tabBook').onclick=$('again').onclick=()=>{if(active)return startView();seat=null;view('book');renderBook()};
 $('seeLog').onclick=()=>$('tabLog').onclick();
 
 /* ---- storage: private per-user, with browser copy ---- */
@@ -518,8 +572,8 @@ function note(ok){$('store').textContent=ok?'บันทึกส่วนต�
 
 /* ---- sound: all generated here, no audio files ---- */
 let ac,noise,gain,playing='off';
-const SOUNDS=[['off','ปิดเสียง'],['cabin','ห้องโดยสาร'],['rain','ฝนตก'],['sea','คลื่นทะเล'],['night','กลางคืน'],['fire','กองไฟ'],['lofi','ดนตรีนุ่ม'],['white','White noise']];
-const ASMR=[['keys','พิมพ์คีย์บอร์ด'],['pencil','ดินสอเขียน'],['page','พลิกหน้าหนังสือ'],['tap','เคาะไม้'],['brush','แปรงไมค์'],['drops','หยดน้ำ']];
+const SOUNDS=[['off','ปิดเสียง'],['cabin','เครื่องบินกำลังบิน'],['rain','ฝนตก'],['sea','คลื่นทะเล'],['night','กลางคืน'],['fire','กองไฟ'],['lofi','ดนตรีนุ่ม'],['white','White noise']];
+const ASMR=[['keys','คีย์บอร์ดบลูสวิตช์'],['pencil','ดินสอเขียน'],['page','พลิกหน้าหนังสือ'],['tap','เคาะไม้'],['brush','แปรงไมค์'],['drops','หยดน้ำ']];
 function asmr(kind,a){
   const sr=a.sampleRate,sec=16,n=sr*sec,buf=a.createBuffer(2,n,sr),L=buf.getChannelData(0),R=buf.getChannelData(1);
   const rand=(x,y)=>x+Math.random()*(y-x),W=()=>Math.random()*2-1;
@@ -530,7 +584,14 @@ function asmr(kind,a){
       let v=freq?Math.sin(6.283*freq*j/sr)+.25*W()*Math.exp(-40*k):W();
       y+=lp*(v-y);z+=hp*(y-z);v=(y-(hp?z:0))*env;const i=(i0+j)%n;L[i]+=v*gl;R[i]+=v*gr}
   };
-  if(kind==='keys')for(let t=0;t<sec;){const word=2+(Math.random()*7|0);for(let c=0;c<word&&t<sec;c++){const p=rand(.25,.75);hit(t,.045,rand(.3,.6),p,{lp:.55,hp:.08});hit(t+.004,.05,.16,p,{freq:rand(140,230)});t+=rand(.08,.2)}hit(t,.08,.55,.5,{lp:.25,decay:5});t+=rand(.25,.8)}
+  if(kind==='keys'){
+    /* blue switch: sharp click on the way down, bottom-out, then a lighter click on release */
+    const click=(t,p,v)=>{const f=rand(3600,4600);hit(t,.012,.5*v,p,{freq:f,decay:7});hit(t,.006,.55*v,p,{lp:.9,hp:.35});
+      hit(t+.016,.03,.3*v,p,{lp:.5,hp:.1,decay:8});hit(t+.016,.05,.1*v,p,{freq:rand(240,330),decay:7});
+      const up=t+rand(.07,.11);hit(up,.009,.27*v,p,{freq:f*1.18,decay:7});hit(up,.005,.26*v,p,{lp:.9,hp:.35})};
+    for(let t=0;t<sec;){const word=2+(Math.random()*7|0);for(let c=0;c<word&&t<sec;c++){click(t,rand(.25,.75),rand(.7,1));t+=rand(.11,.22)}
+      click(t,.5,1.1);hit(t+.018,.09,.3,.5,{lp:.2,decay:5});t+=rand(.3,.8)}
+  }
   if(kind==='pencil')for(let t=0;t<sec;){const p=rand(.3,.7),strokes=3+(Math.random()*9|0);for(let c=0;c<strokes;c++){const len=rand(.07,.22);hit(t,len,rand(.3,.55),p+rand(-.08,.08),{lp:rand(.35,.6),hp:.2,swell:true});t+=len+rand(.01,.05)}t+=rand(.3,.9)}
   if(kind==='page')for(let t=.3;t<sec-1;t+=rand(2.4,3.6)){hit(t,.7,.4,.3,{lp:.35,hp:.07,swell:true});hit(t+.3,.5,.3,.7,{lp:.6,hp:.12,swell:true});for(let c=0;c<40;c++)hit(t+rand(0,.8),.006,rand(.1,.35),rand(.2,.8),{hp:.3});hit(t+.8,.1,.35,.65,{lp:.12})}
   if(kind==='tap')for(let t=0,side=0;t<sec;side++){const p=side%2?.82:.18,c=1+(Math.random()*4|0),f=rand(380,900);for(let q=0;q<c;q++){hit(t,.12,rand(.3,.5),p,{freq:f,decay:9});hit(t,.012,.25,p,{lp:.7});t+=rand(.13,.24)}t+=rand(.25,.7)}
@@ -540,7 +601,37 @@ function asmr(kind,a){
 }
 const ctx=()=>{try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();return ac};
 function chime(){try{const a=ctx();[659,523].forEach((f,i)=>{const o=a.createOscillator(),g=a.createGain(),t=a.currentTime+i*.45;o.frequency.value=f;g.gain.setValueAtTime(.18,t);g.gain.exponentialRampToValueAtTime(.001,t+1);o.connect(g).connect(a.destination);o.start(t);o.stop(t+1)})}catch{}}
+function jetSound(a){
+  const sr=a.sampleRate,sec=8,n=sr*sec,fade=sr/2|0,buf=a.createBuffer(2,n,sr);
+  for(let ch=0;ch<2;ch++){
+    const d=buf.getChannelData(ch),raw=new Float32Array(n+fade);let br=0,air=0,prev=0;
+    for(let i=0;i<n+fade;i++){const w=Math.random()*2-1;br=(br+.02*w)/1.02;air+=.22*(w-air);const hiss=air-prev*.6;prev=air;raw[i]=br*2.4+hiss*.16}
+    for(let i=0;i<n;i++){const t=i/sr,k=i<fade?i/fade:1;
+      const noisy=i<fade?raw[i]*Math.sqrt(k)+raw[n+i]*Math.sqrt(1-k):raw[i];
+      /* two engines slightly out of tune give the slow throb heard in a real cabin */
+      const fan=Math.sin(6.283*(ch?96.25:95.5)*t)*.09+Math.sin(6.283*(ch?192:191)*t)*.045+Math.sin(6.283*383*t)*.014;
+      const whine=Math.sin(6.283*1180*t+Math.sin(6.283*.25*t)*3)*.006;
+      d[i]=noisy+fan+whine}
+  }
+  return buf;
+}
+let tone,thrust,touched=false;
+function engine(){
+  if(playing!=='cabin'||!noise||!tone)return;
+  const gone=active?Date.now()-active.start:6e4,left=active?active.min*60000-gone:9e9;
+  /* rate = engine pitch, cutoff = brightness, loud = power */
+  const [rate,cut,loud]=gone<3000?[.7,900,.6]:gone<28000?[1.22,5200,1.5]:gone<120000?[1.08,2800,1.1]:left<3500?[.95,3800,1.4]:left<45000?[.78,1100,.75]:left<300000?[.9,1600,.9]:[1,2100,1];
+  const t=ac.currentTime,slow=gone<28000?3:5;
+  noise.playbackRate.setTargetAtTime(rate,t,slow);tone.frequency.setTargetAtTime(cut,t,slow);thrust.gain.setTargetAtTime(loud,t,left<3500?.3:slow);
+  if(left<3500&&!touched){touched=true;thud()}
+}
+function thud(){
+  try{const n=ac.sampleRate*1.2|0,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);let y=0;
+    for(let i=0;i<n;i++){const t=i/ac.sampleRate;y+=.04*(Math.random()*2-1-y);d[i]=y*9*Math.exp(-6*t)+Math.sin(6.283*48*t)*Math.exp(-9*t)*.8}
+    const s=ac.createBufferSource(),g=ac.createGain();s.buffer=b;g.gain.value=level();s.connect(g).connect(ac.destination);s.start()}catch{}
+}
 function make(kind,a){
+  if(kind==='cabin')return jetSound(a);
   if(ASMR.some(x=>x[0]===kind))return asmr(kind,a);
   const sr=a.sampleRate,sec=kind==='lofi'?16:8,n=sr*sec,buf=a.createBuffer(1,n,sr),d=buf.getChannelData(0),R=()=>Math.random()*2-1;
   let br=0,pk=0;
@@ -565,12 +656,14 @@ function make(kind,a){
   return buf;
 }
 const level=()=>$('vol').value/100*.8;
-function renderSounds(){for(const[box,list]of[['sounds',SOUNDS],['asmr',ASMR]])chips($(box),list.map(x=>x[1]),i=>list[i][0]===playing,i=>play(list[i][0]))}
+function renderSounds(){for(const[box,list]of[['sounds',SOUNDS],['asmr',ASMR]])chips($(box),list.map(x=>x[1]),i=>list[i][0]===playing,i=>{write('ff.sound',list[i][0]);play(list[i][0])})}
 function stopNoise(){noise?.stop();noise=null;playing='off';renderSounds()}
 function play(kind){
   stopNoise();if(kind==='off')return;
   try{const a=ctx();gain=a.createGain();gain.gain.setValueAtTime(0,a.currentTime);gain.gain.linearRampToValueAtTime(level(),a.currentTime+1);
-    noise=a.createBufferSource();noise.buffer=make(kind,a);noise.loop=true;noise.connect(gain).connect(a.destination);noise.start();playing=kind;renderSounds()}catch{}
+    noise=a.createBufferSource();noise.buffer=make(kind,a);noise.loop=true;
+    if(kind==='cabin'){tone=a.createBiquadFilter();tone.type='lowpass';tone.frequency.value=900;thrust=a.createGain();thrust.gain.value=.7;noise.playbackRate.value=.75;touched=false;noise.connect(tone).connect(thrust).connect(gain)}else noise.connect(gain);
+    gain.connect(a.destination);noise.start();playing=kind;renderSounds();engine()}catch{}
 }
 $('vol').value=read('ff.vol')??50;
 $('vol').oninput=()=>{write('ff.vol',+$('vol').value);if(gain){gain.gain.cancelScheduledValues(0);gain.gain.value=level()}};
